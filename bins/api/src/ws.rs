@@ -14,6 +14,7 @@
 //! server -> CLOCK_SYNC   {game_id, event_seq, turn, clock}    every few seconds, to correct a drifting clock
 //! server -> PING {id, server_time_ms}    client -> PONG {id}  the server times the round trip to measure lag
 //! server -> MATCH_FOUND  {game_id}                            matchmaking paired you; SUBSCRIBE to it and play
+//! server -> NOTIFICATION {notification}                       a new notice for the player (`GET /v1/notifications` lists them)
 //! server -> ERROR        {code, message, game_id?}
 //! ```
 //!

@@ -284,6 +284,24 @@ async fn a_payment_to_the_players_address_or_memo_is_credited_exactly_once(pool:
         .unwrap()
         .iter()
         .all(|d| d["status"] == "credited"));
+
+    // One notice per credited payment, and none for the payments that were seen again.
+    let (_, notices) = api.get("/v1/notifications", &ada).await;
+    let mut seen: Vec<&str> = notices["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| {
+            assert_eq!(n["kind"], "deposit_credited");
+            n["data"]["amount"].as_str().unwrap()
+        })
+        .collect();
+    seen.sort();
+    assert_eq!(seen, ["0.0000001", "12.5"]);
+    assert_eq!(
+        api.get("/v1/notifications", &grace).await.1["unread_count"],
+        1
+    );
 }
 
 #[sqlx::test(migrator = "eschess_storage::MIGRATOR")]

@@ -346,6 +346,63 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/Rating" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/notifications:
+    get:
+      tags: [Player]
+      summary: Your notices, newest first
+      description: |
+        Things the player should hear about. New ones are also pushed over the WebSocket as `NOTIFICATION`. A closed account can
+        still call this. `kind` is stable; switch on it and read `data`:
+
+        | kind | when | data |
+        |---|---|---|
+        | `deposit_credited` | a deposit reached the balance | `deposit_id`, `asset`, `amount` |
+        | `withdrawal_sent` | a withdrawal was paid on the network | `withdrawal_id`, `asset`, `amount`, `destination` |
+        | `withdrawal_failed` | it could not be sent; the money is back | the same, and `reason` |
+        | `withdrawal_rejected` | a person turned it down; the money is back | the same, and `reason` |
+
+        More kinds will be added (stakes and results). Show an unknown kind generically, and do not fail on it.
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean, default: false }, description: Only the ones not read yet }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: before, in: query, schema: { type: string, format: uuid }, description: "The `id` of the last notice of the page before, for the next page" }
+      responses:
+        "200":
+          description: Notices
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notifications:
+                    type: array
+                    items: { $ref: "#/components/schemas/Notification" }
+                  unread_count: { type: integer, description: All the unread ones, not only this page }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/notifications/read:
+    post:
+      tags: [Player]
+      summary: Mark notices read
+      description: "Send `{\"ids\": [...]}` (1 to 200) or `{\"all\": true}`, not both. Ids that are not yours, or already read, are ignored."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string, format: uuid }, minItems: 1, maxItems: 200 }
+                all: { type: boolean }
+      responses:
+        "200":
+          description: How many are still unread
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread_count: { type: integer }
+        "400": { $ref: "#/components/responses/Validation" }
   /v1/leaderboard:
     get:
       tags: [Player]
@@ -1170,6 +1227,15 @@ components:
         more_info_url: { type: [string, "null"] }
         withdrawal_id: { type: [string, "null"], format: uuid }
         created_at_ms: { type: integer }
+
+    Notification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, example: deposit_credited }
+        data: { type: object, additionalProperties: true }
+        created_at_ms: { type: integer }
+        read: { type: boolean }
 
     LinkedLichess:
       type: object

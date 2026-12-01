@@ -63,6 +63,7 @@ impl FromRequestParts<AppState> for AuthUser {
 fn closed_may_use(path: &str) -> bool {
     path == "/v1/me"
         || path.starts_with("/v1/me/")
+        || path.starts_with("/v1/notifications")
         || path.starts_with("/v1/wallet/")
         || path.starts_with("/v1/auth/")
 }
@@ -76,6 +77,7 @@ mod tests {
         for ok in [
             "/v1/me",
             "/v1/wallet/withdrawals",
+            "/v1/notifications",
             "/v1/wallet/deposit-info",
             "/v1/auth/logout",
         ] {

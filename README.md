@@ -90,6 +90,8 @@ GET    /v1/me/sanctions         your own sanctions: kind, dates, whether in forc
 POST   /v1/me/sanctions/{id}/appeal  {statement}: appeal a suspension or closure that restricts you, once (works when closed)
 GET    /v1/admin/fairplay/appeals                      reviewers only: appeals waiting for a decision
 POST   /v1/admin/fairplay/appeals/{id}/overturn|uphold reviewers only, with no part in the sanction: {reason}
+GET    /v1/notifications        your notices (?unread=true&limit=&before=); a new one is also pushed on the WebSocket
+POST   /v1/notifications/read   mark notices read: {ids: [...]} or {all: true}
 GET    /v1/leaderboard          the best players in a speed class (?category=blitz&limit=50)
 GET    /v1/ws                   WebSocket for live play (see below)
 GET    /health
@@ -162,6 +164,7 @@ server -> MOVE_ACCEPTED {client_move_id, game_id, ply, uci, replayed, measured_l
 server -> CLOCK_SYNC    {game_id, event_seq, turn, clock}  every few seconds, to correct a drifting clock
 server -> PING {id, server_time_ms}    client -> PONG {id}
 server -> MATCH_FOUND   {game_id}                          matchmaking paired you (on every device you are connected with)
+server -> NOTIFICATION  {notification}                     a new notice for you (deposit arrived, withdrawal sent, ...)
 server -> ERROR         {code, message, game_id?}
 client -> UNSUBSCRIBE   {game_id}
 ```

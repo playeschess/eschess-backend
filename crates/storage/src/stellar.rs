@@ -232,10 +232,27 @@ async fn credit(pool: &PgPool, p: &IncomingPayment, user: Uuid) -> Result<()> {
     )
     .map_err(|e| StellarStoreError::Posting(e.to_string()))?;
     ledger::post(pool, &posting).await?;
-    sqlx::query("UPDATE stellar_deposits SET status = 'credited', credited_at = now() WHERE op_id = $1 AND status = 'pending'")
+    // The notice is written with the status change, so it exists once however often a crash makes this run again.
+    let mut tx = pool.begin().await?;
+    let changed = sqlx::query("UPDATE stellar_deposits SET status = 'credited', credited_at = now() WHERE op_id = $1 AND status = 'pending'")
         .bind(&p.op_id)
-        .execute(pool)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if changed == 1 {
+        crate::notifications::add(
+            &mut tx,
+            user,
+            "deposit_credited",
+            &serde_json::json!({
+                "deposit_id": p.op_id,
+                "asset": p.asset.to_string(),
+                "amount": p.amount.to_decimal_string(),
+            }),
+        )
         .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
