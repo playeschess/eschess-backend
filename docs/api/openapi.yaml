@@ -1110,8 +1110,18 @@ components:
             white_ms: { type: integer }
             black_ms: { type: integer }
             as_of_ms: { type: integer, description: The server's time these were true; the side to move is running down from then }
-        result: { type: [string, "null"] }
-        end_reason: { type: [string, "null"] }
+        result: { type: [string, "null"], enum: [white, black, draw, null], description: "Who won, once the game is finished" }
+        end_reason:
+          type: [string, "null"]
+          description: |
+            How a finished game ended. On our own server it is one of `checkmate`, `resignation`, `timeout` (a player ran out of time and lost),
+            `timeout_insufficient_material` (out of time, but the opponent could never mate: a draw), `stalemate`, `insufficient_material`,
+            `fivefold_repetition`, `seventy_five_move_rule`, `threefold_repetition` and `fifty_move_rule` (claimed), `agreement`.
+            For a game played on Lichess it is `lichess:` and Lichess's own word: `lichess:mate`, `lichess:resign`, `lichess:outoftime`,
+            `lichess:timeout`, `lichess:stalemate`, `lichess:draw`, `lichess:insufficientmaterialclaim`, `lichess:variantend`, `lichess:aborted`,
+            `lichess:nostart`, plus two of ours: `lichess:no_show` (the game was never started, a draw, stakes returned) and `lichess:cheat`
+            (Lichess ended it for cheating; the game stays recorded as a draw, and a reviewer decides who gets the pot, so do not present it as a plain draw).
+            Treat an unknown value as "ended" and do not fail on it: new ones may be added.
         draw_offer: { type: [string, "null"], enum: [white, black, null], description: The colour that has an offer waiting }
         legal_moves: { type: array, items: { type: string }, description: Only filled in when it is your turn }
         event_seq: { type: integer, description: Goes up by one on every change. A gap means a missed update. }
