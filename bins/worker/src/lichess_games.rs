@@ -39,6 +39,31 @@ pub struct Report {
 }
 
 /// What recording a finished Lichess game should say, or `None` if it must wait for a person.
+/// The `end_reason` a finished Lichess game is recorded with, and so what the web app sees: `lichess:` and Lichess's own
+/// word for how it ended. Written out in full, so renaming a variant cannot change what the API says. (`lichess:cheat` and
+/// `lichess:no_show` are recorded by their own paths.)
+fn reason_of(status: &GameStatus) -> String {
+    let name = match status {
+        GameStatus::Mate => "mate",
+        GameStatus::Resign => "resign",
+        GameStatus::Stalemate => "stalemate",
+        GameStatus::Timeout => "timeout",
+        GameStatus::Draw => "draw",
+        GameStatus::OutOfTime => "outoftime",
+        GameStatus::InsufficientMaterialClaim => "insufficientmaterialclaim",
+        GameStatus::VariantEnd => "variantend",
+        GameStatus::Aborted => "aborted",
+        GameStatus::NoStart => "nostart",
+        GameStatus::Cheat => "cheat",
+        // Never recorded (`verdict` leaves these for a person), but named so the match stays complete.
+        GameStatus::Created => "created",
+        GameStatus::Started => "started",
+        GameStatus::UnknownFinish => "unknownfinish",
+        GameStatus::Other(_) => "other",
+    };
+    format!("lichess:{name}")
+}
+
 fn verdict(status: &GameStatus, winner: Option<Side>) -> Option<&'static str> {
     match status {
         GameStatus::Mate
@@ -214,15 +239,7 @@ pub async fn tick(
         }
         match verdict(&lg.status, lg.winner) {
             Some(result) => {
-                if record(
-                    pool,
-                    g.id,
-                    result,
-                    &format!("lichess:{:?}", lg.status).to_lowercase(),
-                    lg.ply,
-                )
-                .await
-                {
+                if record(pool, g.id, result, &reason_of(&lg.status), lg.ply).await {
                     report.finished += 1;
                 }
             }
@@ -244,5 +261,36 @@ async fn record(pool: &PgPool, game: uuid::Uuid, result: &str, reason: &str, ply
             tracing::error!(%game, "recording the Lichess result failed (will retry): {e}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// These strings are part of the API (`end_reason`), and they match what the code wrote before they were spelled out.
+    #[test]
+    fn lichess_end_reasons_keep_their_names() {
+        for status in [
+            GameStatus::Mate,
+            GameStatus::Resign,
+            GameStatus::Stalemate,
+            GameStatus::Timeout,
+            GameStatus::Draw,
+            GameStatus::OutOfTime,
+            GameStatus::InsufficientMaterialClaim,
+            GameStatus::VariantEnd,
+            GameStatus::Aborted,
+            GameStatus::NoStart,
+            GameStatus::Cheat,
+        ] {
+            assert_eq!(
+                reason_of(&status),
+                format!("lichess:{:?}", status).to_lowercase(),
+                "{status:?}"
+            );
+        }
+        assert_eq!(reason_of(&GameStatus::OutOfTime), "lichess:outoftime");
+        assert_eq!(reason_of(&GameStatus::NoStart), "lichess:nostart");
     }
 }

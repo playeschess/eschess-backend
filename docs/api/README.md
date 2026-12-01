@@ -103,9 +103,12 @@ client -> UNSUBSCRIBE   {game_id}
 ## Not built yet (you will hit these)
 
 - **No notifications.** "Your stake was held", "you won", "your withdrawal was sent" are not pushed. Use the WebSocket for games and poll the wallet lists for the rest.
-- **`end_reason` is a free text value**, not a fixed list yet.
 - **The Lichess link's address is always `https://lichess.org/<id>`.**
 - **No shared test server.** Run the API locally, or ask for a hosted testnet one.
+
+## How a game ended
+
+`result` is `white`, `black` or `draw`. `end_reason` says why; the full list is in `openapi.yaml` (the `end_reason` field of `Game`). Two Lichess values are not ordinary results: `lichess:no_show` is a draw because nobody started the game, and `lichess:cheat` stays recorded as a draw, but a reviewer decides who gets the pot (the honest player, if the cheating is confirmed; both stakes back if cleared), so do not present it as a plain draw. Always cope with a value you do not know.
 
 ## Admin and reviewer routes (not in `openapi.yaml`)
 
