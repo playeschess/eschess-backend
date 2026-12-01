@@ -314,3 +314,45 @@ async fn a_player_with_a_case_opened_while_queued_is_not_staked_into_a_game(pool
         (5 * FIVE, 5 * FIVE)
     );
 }
+
+#[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
+#[ignore = "needs DATABASE_URL: run `make dev` then `make test-integration`"]
+async fn the_app_can_read_what_the_server_offers_without_signing_in(pool: PgPool) {
+    use axum::http::Method;
+    // Everything off: nothing is offered.
+    let off = Api::new(pool.clone());
+    let (status, c) = off.call(Method::GET, "/v1/config", None, None).await;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    assert!(c["stakes"].is_null() && c["withdrawals"].is_null() && c["network"].is_null());
+    assert_eq!(
+        (
+            c["deposits"].as_bool(),
+            c["lichess"].as_bool(),
+            c["fiat"]["available"].as_bool()
+        ),
+        (Some(false), Some(false), Some(false))
+    );
+
+    // Stellar and two stakes on: they are shown as decimal text, with the limits and where games are played.
+    let on = Api::with_config(pool.clone(), config(&[50_000_000, 100_000_000]));
+    let (_, c) = on.call(Method::GET, "/v1/config", None, None).await;
+    assert_eq!(c["stakes"]["offered"], json!(["5", "10"]));
+    assert_eq!(c["stakes"]["venue"], "own");
+    assert_eq!(c["network"], "testnet");
+    assert_eq!(c["usdc"]["code"], "USDC");
+    assert_eq!(c["usdc"]["issuer"], TESTNET_USDC_ISSUER);
+    assert_eq!(c["deposits"], true);
+    assert_eq!(c["withdrawals"]["min"], "1");
+    assert_eq!(c["withdrawals"]["daily_limit"], "1000");
+    assert!(
+        c.to_string().find(HOT).is_none(),
+        "the platform wallet's address is not part of the config"
+    );
+
+    sqlx::query("UPDATE platform_settings SET value = 'lichess' WHERE name = 'game_venue'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, c) = on.call(Method::GET, "/v1/config", None, None).await;
+    assert_eq!(c["stakes"]["venue"], "lichess");
+}

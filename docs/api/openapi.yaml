@@ -46,6 +46,53 @@ paths:
                   service: { type: string, example: eschess-api }
                   version: { type: string }
 
+  /v1/config:
+    get:
+      summary: What this server offers
+      description: "No sign-in needed, so the sign-up page can read it too. Each part is null (or false) when it is switched off on the server. Amounts are decimal text in USDC."
+      security: []
+      responses:
+        "200":
+          description: The offer
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  network: { type: [string, "null"], example: testnet }
+                  usdc:
+                    type: [object, "null"]
+                    properties:
+                      code: { type: string }
+                      issuer: { type: string }
+                      id: { type: string }
+                  deposits: { type: boolean }
+                  withdrawals:
+                    type: [object, "null"]
+                    properties:
+                      min: { type: string, example: "1" }
+                      auto_approve_up_to: { type: string, example: "100", description: At or below this a withdrawal is sent without a person approving it }
+                      daily_limit: { type: string, example: "1000" }
+                  stakes:
+                    type: [object, "null"]
+                    description: Null when staked games are off.
+                    properties:
+                      asset: { type: string }
+                      offered:
+                        type: array
+                        items: { type: string }
+                        example: ["5", "10"]
+                        description: The amounts a player may stake. Send one of these as `stake`.
+                      venue:
+                        type: string
+                        enum: [own, lichess]
+                        description: "`lichess`: staked games are played on lichess.org, so a player must link a Lichess account first."
+                  lichess: { type: boolean, description: Whether linking a Lichess account is on }
+                  fiat:
+                    type: object
+                    properties:
+                      available: { type: boolean }
+
   # ------------------------------------------------------------------ auth
   /v1/auth/signup:
     post:

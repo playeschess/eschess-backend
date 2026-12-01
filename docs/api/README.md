@@ -24,6 +24,10 @@ Settings you will want in `.env` (all in `.env.example`, with comments):
 
 `make try` starts everything and tries every endpoint end to end, which is a good way to see real responses.
 
+## What the server offers
+
+`GET /v1/config` (no sign-in needed) says which parts are switched on: `deposits`, `lichess`, `fiat.available`, the withdrawal limits, and `stakes` (the exact amounts a player may stake, and the `venue`). Read it when the app starts and draw the screens from it: hide the Stake button when `stakes` is null, offer only the `offered` amounts, and ask for a Lichess link first when `stakes.venue` is `lichess`.
+
 ## Signing in
 
 1. `POST /v1/auth/signup` or `/v1/auth/login` returns `access_token`, `refresh_token` and `expires_in` (seconds, 900 by default).
@@ -98,7 +102,6 @@ client -> UNSUBSCRIBE   {game_id}
 
 ## Not built yet (you will hit these)
 
-- **No endpoint says which stakes are offered**, or what the withdrawal minimum and daily limit are. Today the app would have to hard-code them (`STAKES_USDC` and the `WITHDRAW_*` settings on the server). A small `GET /v1/config` is the fix.
 - **No notifications.** "Your stake was held", "you won", "your withdrawal was sent" are not pushed. Use the WebSocket for games and poll the wallet lists for the rest.
 - **`end_reason` is a free text value**, not a fixed list yet.
 - **The Lichess link's address is always `https://lichess.org/<id>`.**

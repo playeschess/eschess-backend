@@ -64,6 +64,7 @@ pub fn app(state: AppState) -> Router {
 fn routes(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/v1/config", get(routes::config::get))
         .route("/v1/auth/signup", post(routes::auth::signup))
         .route("/v1/auth/login", post(routes::auth::login))
         .route("/v1/auth/email/verify", post(routes::auth::verify_email))
