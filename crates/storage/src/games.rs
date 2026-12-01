@@ -155,6 +155,12 @@ pub struct GameView {
     pub draw_offer: Option<String>,
     /// The moves the viewer may play right now: only filled in when it is their turn.
     pub legal_moves: Vec<String>,
+    /// Where the game is played: `own` (on our server) or `lichess` (ADR 0005).
+    pub venue: String,
+    /// For a game played on Lichess, once its challenge has been made: the game's id there, and when the challenge expires
+    /// (the server's time, in milliseconds). Both `None` until then, and always for a game on our own server.
+    pub lichess_game_id: Option<String>,
+    pub lichess_challenge_expires_ms: Option<i64>,
 }
 
 /// What a move did, for the reply to the player who made it.
@@ -218,9 +224,12 @@ struct GameRow {
     turn_started_at_ms: Option<i64>,
     draw_offered_by: Option<String>,
     offer_ply: [Option<i32>; 2],
+    venue: String,
+    lichess_game_id: Option<String>,
+    lichess_challenge_expires_ms: Option<i64>,
 }
 
-const COLS: &str = "id, created_by, color_preference, rated, stake_minor, stake_asset, stake_path, settled_at IS NOT NULL AS settled, white_id, black_id, base_ms, increment_ms, status, result, end_reason, fen, ply, event_seq, white_remaining_ms, black_remaining_ms, white_lag_quota_ms, black_lag_quota_ms, turn_started_at_ms, draw_offered_by, white_offer_ply, black_offer_ply";
+const COLS: &str = "id, created_by, color_preference, rated, stake_minor, stake_asset, stake_path, settled_at IS NOT NULL AS settled, white_id, black_id, base_ms, increment_ms, status, result, end_reason, fen, ply, event_seq, white_remaining_ms, black_remaining_ms, white_lag_quota_ms, black_lag_quota_ms, turn_started_at_ms, draw_offered_by, white_offer_ply, black_offer_ply, venue, lichess_game_id, (extract(epoch FROM lichess_challenge_expires_at) * 1000)::bigint AS lichess_challenge_expires_ms";
 
 fn row_from(r: &sqlx::postgres::PgRow) -> GameRow {
     GameRow {
@@ -247,6 +256,9 @@ fn row_from(r: &sqlx::postgres::PgRow) -> GameRow {
         turn_started_at_ms: r.get("turn_started_at_ms"),
         draw_offered_by: r.get("draw_offered_by"),
         offer_ply: [r.get("white_offer_ply"), r.get("black_offer_ply")],
+        venue: r.get("venue"),
+        lichess_game_id: r.get("lichess_game_id"),
+        lichess_challenge_expires_ms: r.get("lichess_challenge_expires_ms"),
     }
 }
 
@@ -260,26 +272,21 @@ async fn now_ms(db: &mut PgConnection) -> Result<i64> {
 }
 
 async fn load_locked(db: &mut PgConnection, id: Uuid) -> Result<GameRow> {
-    Ok(load_locked_with_venue(db, id).await?.0)
-}
-
-/// The game row and where it is played.
-async fn load_locked_with_venue(db: &mut PgConnection, id: Uuid) -> Result<(GameRow, String)> {
     let r = sqlx::query(&format!(
-        "SELECT {COLS}, venue FROM games WHERE id = $1 FOR UPDATE"
+        "SELECT {COLS} FROM games WHERE id = $1 FOR UPDATE"
     ))
     .bind(id)
     .fetch_optional(&mut *db)
     .await?
     .ok_or(GameError::NotFound)?;
-    Ok((row_from(&r), r.get("venue")))
+    Ok(row_from(&r))
 }
 
 /// Like [`load_locked`], for anything that plays the game on our server (moves, clocks, resigning, draw offers). A game
 /// played on Lichess has no clock or moves here, so it stops at this door.
 async fn load_locked_for_play(db: &mut PgConnection, id: Uuid) -> Result<GameRow> {
-    let (row, venue) = load_locked_with_venue(db, id).await?;
-    if venue != "own" {
+    let row = load_locked(db, id).await?;
+    if row.venue != "own" {
         return Err(GameError::Refused(Refusal::PlayedElsewhere));
     }
     Ok(row)
@@ -480,6 +487,9 @@ async fn view(db: &mut PgConnection, id: Uuid, viewer: Uuid) -> Result<GameView>
         end_reason: row.end_reason.clone(),
         draw_offer: row.draw_offered_by.clone(),
         legal_moves,
+        venue: row.venue.clone(),
+        lichess_game_id: row.lichess_game_id.clone(),
+        lichess_challenge_expires_ms: row.lichess_challenge_expires_ms,
     })
 }
 

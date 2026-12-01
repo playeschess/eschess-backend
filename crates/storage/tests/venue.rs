@@ -433,6 +433,17 @@ async fn the_lichess_game_is_filled_in_once_and_the_venue_never_goes_back(pool: 
         .await
         .unwrap()
         .is_empty());
+    // The web app learns where to send the players, and that only the two of them may see it.
+    let view = games::get_game(&pool, game, w).await.unwrap();
+    assert_eq!(
+        (
+            view.venue.as_str(),
+            view.lichess_game_id.as_deref(),
+            view.lichess_challenge_expires_ms
+        ),
+        ("lichess", Some(LICHESS), Some(expires))
+    );
+    assert!(games::get_game(&pool, game, Uuid::now_v7()).await.is_err());
     let playing = eschess_storage::lichess_games::in_play(&pool, 10)
         .await
         .unwrap();
