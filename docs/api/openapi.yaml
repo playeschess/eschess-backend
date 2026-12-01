@@ -1,0 +1,1122 @@
+openapi: 3.1.0
+info:
+  title: eSchess API
+  version: 0.1.0
+  description: |
+    The player-facing REST API. Live play also uses a WebSocket (`GET /v1/ws`), which OpenAPI cannot describe: see
+    `docs/api/README.md`. Admin and reviewer routes (`/v1/admin/...`) are left out; they are listed in the README.
+
+    **Money.** Amounts of USDC have seven decimals. A balance is `amount_minor`, a string of whole minor units
+    (`"50000000"` is 5 USDC). A withdrawal has both `amount` (decimal text, `"5"`) and `amount_minor`. A game's `stake`
+    has `minor` as a JSON number. A request that names a stake sends decimal text (`"5"`).
+
+    **Errors.** Every error is `{"error": {"code": "...", "message": "..."}}`. Switch on `code`, which is stable; show
+    `message` to people only if you have nothing better.
+
+    **Testnet only.** All money is testnet money until the legal review and the contract audit are done.
+servers:
+  - url: http://localhost:8080
+    description: Local (`make run`)
+security:
+  - bearer: []
+tags:
+  - name: Auth
+  - name: Player
+  - name: Games
+  - name: Matchmaking
+  - name: Wallet
+  - name: Fiat
+  - name: Lichess
+  - name: Fair play
+
+paths:
+  /health:
+    get:
+      summary: Is the server up
+      security: []
+      responses:
+        "200":
+          description: Up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: eschess-api }
+                  version: { type: string }
+
+  # ------------------------------------------------------------------ auth
+  /v1/auth/signup:
+    post:
+      tags: [Auth]
+      summary: Create a player and their wallet, and sign in
+      description: "Sends a confirmation email. The player can use the app at once but has `email_verified: false` until they confirm. Anything involving money needs a confirmed email."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, username, password]
+              properties:
+                email: { type: string, format: email }
+                username: { type: string }
+                password: { type: string }
+                device_label: { type: string, maxLength: 64, description: "Shown in the list of signed-in devices" }
+      responses:
+        "201":
+          description: Created and signed in
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Tokens"
+                  - type: object
+                    properties:
+                      user:
+                        type: object
+                        properties:
+                          id: { type: string, format: uuid }
+                          email: { type: string }
+                          username: { type: string }
+                          email_verified: { type: boolean }
+        "400": { $ref: "#/components/responses/Validation" }
+        "409":
+          description: "`email_taken` or `username_taken`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Sign in
+      description: A wrong password, an unknown email, and a locked or closed account all answer `invalid_credentials` (401).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+                device_label: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Trade a refresh token for a new pair of tokens
+      description: Each refresh token works once. Presenting a spent one ends the whole session (401).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: End this session
+      responses:
+        "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/auth/email/verify:
+    post:
+      tags: [Auth]
+      summary: Confirm an email address with the emailed token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200":
+          description: Confirmed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  email_verified: { type: boolean }
+        "400":
+          description: "`invalid_token`: the link is invalid or has expired"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /v1/auth/email/resend:
+    post:
+      tags: [Auth]
+      summary: Send the confirmation email again
+      description: At most once a minute (`rate_limited`, 429). `already_verified` (409) if there is nothing to confirm.
+      responses:
+        "202":
+          description: Sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: sent }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/auth/password/forgot:
+    post:
+      tags: [Auth]
+      summary: Ask for a password-reset email
+      description: Always answers the same, whether or not the address has an account.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: check_your_email }
+                  message: { type: string }
+  /v1/auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Choose a new password with the emailed token
+      description: The token works once. Every signed-in device is signed out.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token: { type: string }
+                new_password: { type: string }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: password_changed }
+                  message: { type: string }
+        "400": { $ref: "#/components/responses/Validation" }
+  /v1/auth/sessions:
+    get:
+      tags: [Auth]
+      summary: Your signed-in devices
+      responses:
+        "200":
+          description: Sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        device_label: { type: [string, "null"] }
+                        created_at: { type: string }
+                        last_seen_at: { type: string }
+                        current: { type: boolean }
+  /v1/auth/sessions/{id}:
+    delete:
+      tags: [Auth]
+      summary: Sign one of your devices out
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Signed out }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------ player
+  /v1/me:
+    get:
+      tags: [Player]
+      summary: The signed-in player, wallet balances and ratings
+      description: A closed account can still call this.
+      responses:
+        "200":
+          description: The player
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  email: { type: string }
+                  username: { type: string }
+                  email_verified: { type: boolean }
+                  wallet:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        account_id: { type: string }
+                        asset_id: { type: string, description: "`native`, or `CODE:ISSUER`" }
+                        amount_minor: { type: string, description: Whole minor units as text, example: "50000000" }
+                  ratings:
+                    type: array
+                    items: { $ref: "#/components/schemas/Rating" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/leaderboard:
+    get:
+      tags: [Player]
+      summary: The best players in a speed class
+      parameters:
+        - { name: category, in: query, schema: { type: string, enum: [bullet, blitz, rapid, classical], default: blitz } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        "200":
+          description: Players, best first (only established ratings)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  category: { type: string }
+                  players:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        rank: { type: integer }
+                        username: { type: string }
+                        rating: { type: integer }
+                        games_played: { type: integer }
+
+  # ------------------------------------------------------------------ games
+  /v1/games:
+    post:
+      tags: [Games]
+      summary: Open a game for someone to join
+      description: |
+        A staked game (`stake` set) must be rated, the amount must be one the server offers, and the stake is held from the
+        player's USDC wallet now and returned if they cancel. Errors that matter: `insufficient_funds` (422),
+        `lichess_not_linked` (409, staked games are played on Lichess when the venue is Lichess), `email_not_confirmed`
+        (403), `staking_restricted` (403), `staking_paused` (503), `too_many_open_games` (409, at most 3 waiting),
+        `rated_play_suspended` (403).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [time_control]
+              properties:
+                time_control: { $ref: "#/components/schemas/TimeControlRequest" }
+                color: { type: string, enum: [white, black, random], default: random }
+                rated: { type: boolean, default: true }
+                stake: { type: string, description: 'USDC as decimal text, e.g. "5". Rated games only.', example: "5" }
+      responses:
+        "201":
+          description: The game, waiting for an opponent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "400": { $ref: "#/components/responses/Validation" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+    get:
+      tags: [Games]
+      summary: List games
+      parameters:
+        - name: scope
+          in: query
+          schema: { type: string, enum: [open, mine, finished], default: open }
+          description: "`open`: the lobby (waiting for an opponent). `mine`: yours, waiting or in progress. `finished`: your past games."
+        - { name: limit, in: query, schema: { type: integer, default: 50 } }
+      responses:
+        "200":
+          description: Games
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  games:
+                    type: array
+                    items: { $ref: "#/components/schemas/Game" }
+  /v1/games/{id}:
+    get:
+      tags: [Games]
+      summary: One game
+      description: A waiting game is public. A started or finished game is visible only to its two players; anyone else gets `not_found`.
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "200":
+          description: The game
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/games/{id}/join:
+    post:
+      tags: [Games]
+      summary: Join an open game, which starts it
+      description: "A staked game holds the joiner's stake too. Errors: `game_not_open`, `own_game` (409), and the staking errors above."
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "200":
+          description: The started game
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/games/{id}/cancel:
+    post:
+      tags: [Games]
+      summary: Withdraw a game nobody has joined
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "204": { description: Cancelled; a stake is returned }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/games/{id}/moves:
+    post:
+      tags: [Games]
+      summary: Play a move
+      description: |
+        Only for games played on our own server (`venue: own`). A game on Lichess answers `played_on_lichess` (409): the
+        players move there. A retry with the same `client_move_id` is safe and returns the original outcome.
+        Errors: `not_your_turn`, `game_over`, `game_not_started`, `client_move_id_reused` (409), `illegal_move` (422),
+        `invalid_move_notation` (400).
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uci, client_move_id]
+              properties:
+                uci: { type: string, description: "UCI: e2e4, or e7e8q for a promotion", example: e2e4 }
+                client_move_id: { type: string, format: uuid, description: Choose a new one per move and keep it until acknowledged }
+      responses:
+        "200":
+          description: The move was played
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  game: { $ref: "#/components/schemas/Game" }
+                  move:
+                    type: object
+                    properties:
+                      ply: { type: integer }
+                      uci: { type: string }
+                      replayed: { type: boolean, description: True when this was a retry of an earlier move }
+                      charged_ms: { type: integer }
+                      credited_ms: { type: integer }
+        "400": { $ref: "#/components/responses/Validation" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+  /v1/games/{id}/resign:
+    post:
+      tags: [Games]
+      summary: Resign
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "200":
+          description: The finished game
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/games/{id}/claim-draw:
+    post:
+      tags: [Games]
+      summary: Claim a draw by threefold repetition or the fifty-move rule
+      description: "`nothing_to_claim` (409) when there is no draw to claim."
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "200":
+          description: The finished game
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/games/{id}/draw-offer:
+    post:
+      tags: [Games]
+      summary: Offer the opponent a draw
+      description: If they had already offered one, this agrees it. `draw_already_offered` (409) if you offered in this position.
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "200":
+          description: The game, with `draw_offer` set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/games/{id}/draw-offer/accept:
+    post:
+      tags: [Games]
+      summary: Accept the draw offered to you
+      description: "`no_draw_offer` or `own_draw_offer` (409)."
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "200":
+          description: The finished game
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/games/{id}/draw-offer/decline:
+    post:
+      tags: [Games]
+      summary: Decline the draw offered to you, or withdraw your own
+      parameters:
+        - { $ref: "#/components/parameters/GameId" }
+      responses:
+        "200":
+          description: The game
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Game" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ------------------------------------------------------------------ matchmaking
+  /v1/matchmaking:
+    post:
+      tags: [Matchmaking]
+      summary: Ask for a game
+      description: Paired at once if someone suitable waits, otherwise queued. The window of acceptable ratings widens with waiting time, and a background task keeps pairing. A `MATCH_FOUND` message also arrives on the WebSocket. Only players asking for the same stake meet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [time_control]
+              properties:
+                time_control: { $ref: "#/components/schemas/TimeControlRequest" }
+                rated: { type: boolean, default: true }
+                stake: { type: string, example: "5" }
+      responses:
+        "200": { $ref: "#/components/responses/Matchmaking" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+    get:
+      tags: [Matchmaking]
+      summary: Still waiting, or the game that was found
+      responses:
+        "200": { $ref: "#/components/responses/Matchmaking" }
+        "404":
+          description: "`not_queued`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [Matchmaking]
+      summary: Leave the queue
+      description: Not possible once a game was found (`not_queued`, 404).
+      responses:
+        "204": { description: Left }
+        "404":
+          description: "`not_queued`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # ------------------------------------------------------------------ wallet
+  /v1/wallet/deposit-info:
+    get:
+      tags: [Wallet]
+      summary: How to deposit USDC
+      description: |
+        Needs a confirmed email. The first call asks the server to set up the player's own account on the network, which
+        takes a few seconds: `own_wallet.status` is `setting_up` until it is `ready`, then `own_wallet.address` is where to send
+        USDC. Call again to see it. `muxed_address` and `account` plus `memo` are older equivalent ways to pay the platform
+        wallet. `own_wallet` is null when the server has no key vault.
+        `deposits_unavailable` (404) when the platform has no wallet configured.
+      responses:
+        "200":
+          description: Deposit instructions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  own_wallet:
+                    type: [object, "null"]
+                    properties:
+                      status: { type: string, enum: [setting_up, ready] }
+                      address: { type: string, description: "G... address; only when ready" }
+                      instructions: { type: string }
+                  network: { type: string }
+                  asset:
+                    type: object
+                    properties:
+                      code: { type: string }
+                      issuer: { type: string }
+                      id: { type: string }
+                  muxed_address: { type: string }
+                  account: { type: string }
+                  memo:
+                    type: object
+                    properties:
+                      type: { type: string, example: id }
+                      value: { type: string }
+                  instructions: { type: string }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/wallet/deposits:
+    get:
+      tags: [Wallet]
+      summary: Your deposits, newest first
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Deposits
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deposits:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        asset: { type: [string, "null"] }
+                        amount: { type: [string, "null"], description: Decimal text }
+                        amount_minor: { type: [string, "null"] }
+                        status: { type: string }
+                        chain_time: { type: [string, "null"] }
+  /v1/wallet/withdrawals:
+    post:
+      tags: [Wallet]
+      summary: Send USDC out to a Stellar address
+      description: |
+        The money is held at once. Small amounts are approved automatically, larger ones wait for a person; a player with an
+        open fair-play case waits too. 201 with the new withdrawal, or 200 with the earlier one when `client_request_id` was
+        already used for the same request (a retry is safe). Needs a confirmed email.
+        Errors: `below_minimum`, `destination_is_platform`, `destination_is_issuer`, `destination_not_found`,
+        `destination_cannot_receive` (422), `daily_limit_exceeded` (422), `insufficient_funds` (409),
+        `client_request_id_reused` (409), `network_unavailable` (503), `withdrawals_unavailable` (404).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_request_id, amount, destination]
+              properties:
+                client_request_id: { type: string, format: uuid }
+                amount: { type: string, example: "12.5" }
+                destination: { type: string, description: "A G... address, or an M... address (which needs no memo)" }
+                memo:
+                  type: object
+                  required: [type, value]
+                  properties:
+                    type: { type: string, enum: [id, text, hash, return] }
+                    value: { type: string }
+      responses:
+        "200":
+          description: The earlier withdrawal for this request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Withdrawal" }
+        "201":
+          description: Requested
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Withdrawal" }
+        "400": { $ref: "#/components/responses/Validation" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+    get:
+      tags: [Wallet]
+      summary: Your withdrawals, newest first
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Withdrawals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  withdrawals:
+                    type: array
+                    items: { $ref: "#/components/schemas/Withdrawal" }
+  /v1/wallet/withdrawals/{id}:
+    get:
+      tags: [Wallet]
+      summary: One withdrawal, with its transaction attempts
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The withdrawal
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Withdrawal"
+                  - type: object
+                    properties:
+                      attempts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            attempt: { type: integer }
+                            tx_hash: { type: [string, "null"], description: Lets anyone look the payment up on the network }
+                            status: { type: string }
+                            result_code: { type: [string, "null"] }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/wallet/withdrawals/{id}/cancel:
+    post:
+      tags: [Wallet]
+      summary: Withdraw the request
+      description: Only before anything is signed. The money comes back. `withdrawal_wrong_state` (409) otherwise.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The cancelled withdrawal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Withdrawal" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ------------------------------------------------------------------ fiat
+  /v1/wallet/fiat:
+    get:
+      tags: [Fiat]
+      summary: Whether adding or cashing out in the player's own currency is on, and recent sessions
+      responses:
+        "200":
+          description: Overview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available: { type: boolean }
+                  partner: { type: [string, "null"], description: The provider's domain }
+                  sessions:
+                    type: array
+                    items: { $ref: "#/components/schemas/FiatSession" }
+  /v1/wallet/fiat/deposit:
+    post:
+      tags: [Fiat]
+      summary: Open the provider's screens to add money
+      description: |
+        Returns the screen's `url` once. Open it in a new window or tab for the player. It carries a login token, so do not
+        log or store it. After the player pays, USDC arrives at their own address and shows up as a deposit.
+        Errors: `wallet_not_ready` (409, try again in a few seconds), `too_many_open_sessions` (409, at most 3),
+        `anchor_unavailable` (503), `anchor_error` (502), `fiat_unavailable` (404). Needs a confirmed email.
+      responses:
+        "200": { $ref: "#/components/responses/FiatStarted" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/wallet/fiat/withdraw:
+    post:
+      tags: [Fiat]
+      summary: Open the provider's screens to cash out
+      description: Same as the deposit. When the player has finished there, the server makes an ordinary withdrawal to the provider, with every withdrawal safeguard. `withdrawal_id` on the session links to it.
+      responses:
+        "200": { $ref: "#/components/responses/FiatStarted" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /v1/wallet/fiat/{id}:
+    get:
+      tags: [Fiat]
+      summary: One session
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FiatSession" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ------------------------------------------------------------------ Lichess
+  /v1/lichess:
+    get:
+      tags: [Lichess]
+      summary: Whether linking is on, and which Lichess account is linked
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available: { type: boolean }
+                  linked:
+                    oneOf:
+                      - { type: "null" }
+                      - $ref: "#/components/schemas/LinkedLichess"
+  /v1/lichess/link/start:
+    post:
+      tags: [Lichess]
+      summary: Start linking a Lichess account
+      description: |
+        Needs a confirmed email. Send the player's browser to `authorize_url`. Lichess sends them back to the page the server
+        has as `LICHESS_REDIRECT_URI` with `code` and `state` in the address; that page calls `/v1/lichess/link/finish`.
+      responses:
+        "200":
+          description: Where to send the player
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authorize_url: { type: string }
+                  state: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /v1/lichess/link/finish:
+    post:
+      tags: [Lichess]
+      summary: Finish linking
+      description: |
+        Each attempt can be finished once, only by the player who started it. Errors: `link_attempt_invalid` (400, start again),
+        `lichess_refused` (400), `lichess_already_linked` (409, one account per player, not changeable here),
+        `lichess_account_taken` (409), `lichess_account_not_eligible` (422), `lichess_unavailable` (502).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, state]
+              properties:
+                code: { type: string }
+                state: { type: string }
+      responses:
+        "200":
+          description: Linked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  linked: { $ref: "#/components/schemas/LinkedLichess" }
+        "400": { $ref: "#/components/responses/Validation" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ------------------------------------------------------------------ fair play
+  /v1/me/sanctions:
+    get:
+      tags: [Fair play]
+      summary: Your own fair-play sanctions
+      description: Never shows the case behind a sanction. A closed account can still call this.
+      responses:
+        "200":
+          description: Sanctions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sanctions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        kind: { type: string, description: "warning, suspension or closure" }
+                        imposed_at_ms: { type: integer }
+                        ends_at_ms: { type: [integer, "null"] }
+                        in_force: { type: boolean }
+                        appeal: { type: [string, object, "null"], description: Appeal state, if any }
+                        awaiting_second_reviewer: { type: boolean }
+  /v1/me/sanctions/{id}/appeal:
+    post:
+      tags: [Fair play]
+      summary: Appeal a suspension or closure that restricts you
+      description: Once only, in your own words. Works on a closed account. `already_appealed` (409).
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [statement]
+              properties:
+                statement: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        "200":
+          description: Filed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  appeal_id: { type: string, format: uuid }
+                  status: { type: string, example: pending }
+        "400": { $ref: "#/components/responses/Validation" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: The `access_token` from signup, login or refresh. It is short-lived (see `expires_in`); refresh it before it ends.
+
+  parameters:
+    GameId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Validation:
+      description: "`validation_failed` or another 400 code"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: "`unauthorized` or `invalid_credentials`: sign in again"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: "`email_not_verified`, `account_closed`, `rated_play_suspended`, `staking_restricted` or `email_not_confirmed`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: "`not_found`. Someone else's game, withdrawal or session looks exactly like one that does not exist."
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: A specific conflict; switch on `error.code`
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unprocessable:
+      description: The request was understood but refused; switch on `error.code`
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: "`rate_limited`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Matchmaking:
+      description: Queued, or matched
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - type: object
+                properties:
+                  status: { type: string, const: queued }
+                  waited_ms: { type: integer }
+              - type: object
+                properties:
+                  status: { type: string, const: matched }
+                  game: { $ref: "#/components/schemas/Game" }
+    FiatStarted:
+      description: A session, with the provider's screen address (returned once)
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/FiatSession"
+              - type: object
+                properties:
+                  url: { type: string, description: Open this for the player. Do not log or store it. }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, description: Stable. Switch on this. }
+            message: { type: string }
+
+    Tokens:
+      type: object
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, description: Seconds the access token lasts, example: 900 }
+
+    Rating:
+      type: object
+      properties:
+        category: { type: string, enum: [bullet, blitz, rapid, classical] }
+        rating: { type: integer }
+        deviation: { type: integer }
+        games_played: { type: integer }
+        provisional: { type: boolean, description: Show it as a rough guess }
+
+    TimeControlRequest:
+      type: object
+      required: [base_seconds]
+      properties:
+        base_seconds: { type: integer, description: "1 second to 3 hours" }
+        increment_seconds: { type: integer, default: 0, description: At most 180 }
+
+    Player:
+      type: [object, "null"]
+      description: Null until someone joins
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+
+    Game:
+      type: object
+      description: Also what the WebSocket sends in `GAME_SNAPSHOT` and `GAME_UPDATE`.
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [waiting, funding, active, finished, cancelled]
+          description: "`funding`: a staked game on the contract is locking both stakes; no clock runs yet."
+        created_by: { type: string, format: uuid }
+        white: { $ref: "#/components/schemas/Player" }
+        black: { $ref: "#/components/schemas/Player" }
+        time_control:
+          type: object
+          properties:
+            base_ms: { type: integer }
+            increment_ms: { type: integer }
+            category: { type: [string, "null"], enum: [bullet, blitz, rapid, classical, null] }
+        rated: { type: boolean }
+        stake:
+          type: [object, "null"]
+          properties:
+            minor: { type: integer, description: Minor units per player, 7 decimals }
+            asset: { type: string }
+            settlement:
+              type: [string, "null"]
+              enum: [settling, settled, null]
+              description: For a finished staked game. `settling` while it waits for the fair-play check, `settled` once paid or returned.
+        fen: { type: string }
+        ply: { type: integer }
+        moves: { type: array, items: { type: string }, description: UCI moves played }
+        turn: { type: [string, "null"], enum: [white, black, null] }
+        clock:
+          type: object
+          properties:
+            white_ms: { type: integer }
+            black_ms: { type: integer }
+            as_of_ms: { type: integer, description: The server's time these were true; the side to move is running down from then }
+        result: { type: [string, "null"] }
+        end_reason: { type: [string, "null"] }
+        draw_offer: { type: [string, "null"], enum: [white, black, null], description: The colour that has an offer waiting }
+        legal_moves: { type: array, items: { type: string }, description: Only filled in when it is your turn }
+        event_seq: { type: integer, description: Goes up by one on every change. A gap means a missed update. }
+        venue:
+          type: string
+          enum: [own, lichess]
+          description: "`lichess`: the game is played on lichess.org, not here; there are no moves or clock on our server."
+        lichess:
+          type: [object, "null"]
+          description: For a game on Lichess, once its challenge exists. Send both players to `url`.
+          properties:
+            game_id: { type: string }
+            url: { type: string }
+            challenge_expires_at_ms: { type: [integer, "null"], description: A game not started by then is a draw and the stakes are returned }
+
+    Withdrawal:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        client_request_id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [awaiting_approval, approved, submitting, confirmed, failed, cancelled, rejected]
+        asset: { type: string }
+        amount: { type: string, example: "12.5" }
+        amount_minor: { type: string }
+        destination: { type: string }
+        memo:
+          type: [object, "null"]
+          properties:
+            type: { type: string }
+            value: { type: string }
+        failure_reason: { type: [string, "null"], description: "Shown to the player, e.g. when a person rejected it" }
+        requested_at_ms: { type: integer }
+        finished_at_ms: { type: [integer, "null"] }
+
+    FiatSession:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [deposit, withdraw] }
+        status: { type: string, enum: [in_progress, sending, completed, failed, expired] }
+        anchor_status: { type: [string, "null"], description: The provider's own status }
+        amount: { type: [string, "null"] }
+        message: { type: [string, "null"], description: Why it waits, in words for the player }
+        more_info_url: { type: [string, "null"] }
+        withdrawal_id: { type: [string, "null"], format: uuid }
+        created_at_ms: { type: integer }
+
+    LinkedLichess:
+      type: object
+      properties:
+        lichess_id: { type: string }
+        username: { type: string }
+        url: { type: string }

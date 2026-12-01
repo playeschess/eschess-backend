@@ -40,6 +40,9 @@ From an empty machine: `make dev && make migrate && make test-integration`.
 
 ## API so far
 
+For the web app: an OpenAPI description of the player-facing endpoints and a guide to how they fit together are in
+[docs/api/](docs/api/README.md). The list below is the full set, including admin routes.
+
 ```
 POST   /v1/auth/signup          create a player and their wallet, and sign in (email, username, password)
 POST   /v1/auth/login           sign in
