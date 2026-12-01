@@ -32,6 +32,9 @@ fn category_name(c: Category) -> &'static str {
     }
 }
 
+/// Where the players are sent to play a game whose venue is `lichess`.
+const LICHESS_URL: &str = "https://lichess.org";
+
 pub(crate) fn game_json(g: &GameView) -> Value {
     let category = TimeControl::new(g.base_ms as u64, g.increment_ms as u64)
         .map(|t| category_name(t.category()));
@@ -42,6 +45,10 @@ pub(crate) fn game_json(g: &GameView) -> Value {
         "rated": g.rated, "stake": g.stake_minor.map(|m| json!({ "minor": m, "asset": g.stake_asset, "settlement": g.settlement })), "fen": g.fen, "ply": g.ply, "moves": g.moves, "turn": g.turn,
         "clock": { "white_ms": g.white_ms, "black_ms": g.black_ms, "as_of_ms": g.as_of_ms },
         "result": g.result, "end_reason": g.end_reason, "draw_offer": g.draw_offer, "legal_moves": g.legal_moves, "event_seq": g.event_seq,
+        "venue": g.venue,
+        "lichess": g.lichess_game_id.as_ref().map(|id| json!({
+            "game_id": id, "url": format!("{LICHESS_URL}/{id}"), "challenge_expires_at_ms": g.lichess_challenge_expires_ms,
+        })),
     })
 }
 
@@ -277,4 +284,69 @@ pub async fn claim_draw(
     Ok(Json(game_json(
         &games::claim_draw(&state.pool, id, user.user_id).await?,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view() -> GameView {
+        GameView {
+            id: Uuid::nil(),
+            status: "active".into(),
+            created_by: Uuid::nil(),
+            color_preference: "white".into(),
+            rated: true,
+            stake_minor: Some(5_000_000),
+            stake_asset: Some("USDC:G".into()),
+            settlement: None,
+            white: None,
+            black: None,
+            base_ms: 300_000,
+            increment_ms: 0,
+            fen: String::new(),
+            ply: 0,
+            event_seq: 1,
+            moves: Vec::new(),
+            turn: None,
+            white_ms: 300_000,
+            black_ms: 300_000,
+            as_of_ms: 0,
+            result: None,
+            end_reason: None,
+            draw_offer: None,
+            legal_moves: Vec::new(),
+            venue: "lichess".into(),
+            lichess_game_id: None,
+            lichess_challenge_expires_ms: None,
+        }
+    }
+
+    #[test]
+    fn a_lichess_game_shows_where_to_play_once_its_challenge_exists() {
+        let g = game_json(&view());
+        assert_eq!(g["venue"], "lichess");
+        assert!(g["lichess"].is_null(), "no challenge yet: nothing to open");
+
+        let g = game_json(&GameView {
+            lichess_game_id: Some("Ab12Cd34".into()),
+            lichess_challenge_expires_ms: Some(4_000_000_000_000),
+            ..view()
+        });
+        assert_eq!(g["lichess"]["game_id"], "Ab12Cd34");
+        assert_eq!(g["lichess"]["url"], "https://lichess.org/Ab12Cd34");
+        assert_eq!(
+            g["lichess"]["challenge_expires_at_ms"],
+            4_000_000_000_000_i64
+        );
+
+        let g = game_json(&GameView {
+            venue: "own".into(),
+            ..view()
+        });
+        assert_eq!(
+            (g["venue"].as_str(), g["lichess"].is_null()),
+            (Some("own"), true)
+        );
+    }
 }

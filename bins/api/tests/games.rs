@@ -23,6 +23,15 @@ async fn started(pool: PgPool) -> (Api, String, String, Uuid) {
     (api, ada, grace, id)
 }
 
+#[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
+#[ignore = "needs DATABASE_URL: run `make dev` then `make test-integration`"]
+async fn a_game_says_where_it_is_played(pool: PgPool) {
+    let (api, ada, _grace, id) = started(pool).await;
+    let (_, g) = api.get(&format!("/v1/games/{id}"), &ada).await;
+    assert_eq!(g["venue"], "own");
+    assert!(g["lichess"].is_null(), "nothing to open on Lichess: {g}");
+}
+
 async fn mv(api: &Api, token: &str, game: Uuid, uci: &str) -> (StatusCode, Value) {
     api.post(
         &format!("/v1/games/{game}/moves"),

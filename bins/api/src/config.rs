@@ -42,6 +42,9 @@ pub struct Config {
     pub lichess: Option<LichessConfig>,
     /// The Stellar anchor for adding money from, and cashing out to, the player's own currency. `None` (the default) is off.
     pub fiat: Option<FiatConfig>,
+    /// The web app's addresses (`https://app.example`), which browsers may call this API from. Empty (the default) sends no CORS
+    /// headers, so only same-origin pages can.
+    pub cors_origins: Vec<String>,
 }
 
 /// The anchor for fiat in and out.
@@ -150,6 +153,33 @@ fn fiat_from(
         client_domain,
         anchor_accounts,
     }))
+}
+
+/// `CORS_ALLOWED_ORIGINS`: a comma separated list of exact origins. A wildcard is refused: tokens travel in a header, so any
+/// page could otherwise call the API as a signed-in player's browser would let it.
+fn cors_from(get: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>, String> {
+    let mut origins: Vec<String> = Vec::new();
+    for o in get("CORS_ALLOWED_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+    {
+        let host = o
+            .strip_prefix("https://")
+            .or_else(|| o.strip_prefix("http://"))
+            .filter(|h| !h.is_empty() && !h.contains(['/', '*', ' ', '?', '#', '@']));
+        if host.is_none() {
+            return Err(format!(
+                "CORS_ALLOWED_ORIGINS: {o:?} must be an origin such as https://app.example (no path, no wildcard)"
+            ));
+        }
+        let o = o.to_ascii_lowercase();
+        if !origins.contains(&o) {
+            origins.push(o);
+        }
+    }
+    Ok(origins)
 }
 
 /// Lichess login settings.
@@ -334,6 +364,7 @@ impl Default for Config {
             wallet_master_key_file: None,
             lichess: None,
             fiat: None,
+            cors_origins: Vec::new(),
             ws_hello_timeout_ms: 5_000,
             ws_ping_interval_ms: 10_000,
             ws_pong_timeout_ms: 30_000,
@@ -457,6 +488,7 @@ impl Config {
             stakes_minor,
             lichess: lichess_from(get)?,
             fiat,
+            cors_origins: cors_from(get)?,
             wallet_master_key_file: get("WALLET_MASTER_KEY_FILE")
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
@@ -604,6 +636,35 @@ mod tests {
         .is_err());
         assert!(with(&[("FIAT_ANCHOR_ACCOUNTS", "not-an-account")]).is_err());
         assert!(with(&[]).unwrap().fiat.unwrap().client_domain.is_none());
+    }
+
+    #[test]
+    fn allowed_web_origins_are_read_and_checked() {
+        assert!(load(&[]).unwrap().cors_origins.is_empty());
+        let c = load(&[(
+            "CORS_ALLOWED_ORIGINS",
+            "http://localhost:3000, https://App.example ,https://app.example",
+        )])
+        .unwrap();
+        assert_eq!(
+            c.cors_origins,
+            ["http://localhost:3000", "https://app.example"],
+            "trimmed, lower-cased, a repeat counts once"
+        );
+        for bad in [
+            "*",
+            "https://*.example",
+            "app.example",
+            "https://app.example/",
+            "https://app.example/path",
+            "ftp://app.example",
+            "https://",
+        ] {
+            assert!(
+                load(&[("CORS_ALLOWED_ORIGINS", bad)]).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
     }
 
     #[test]

@@ -34,8 +34,34 @@ pub struct AppState {
     pub anchor: Option<Arc<dyn eschess_stellar::sep::Anchor>>,
 }
 
+/// Lets the web app's pages call the API from the browser: only the origins in `CORS_ALLOWED_ORIGINS`, only the methods and
+/// headers the API uses, and no cookies (tokens travel in the `Authorization` header).
+fn cors(origins: &[String]) -> tower_http::cors::CorsLayer {
+    use axum::http::{header, HeaderValue, Method};
+    tower_http::cors::CorsLayer::new()
+        .allow_origin(
+            origins
+                .iter()
+                .filter_map(|o| HeaderValue::from_str(o).ok())
+                .collect::<Vec<_>>(),
+        )
+        .allow_methods([Method::GET, Method::POST, Method::DELETE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .max_age(std::time::Duration::from_secs(600))
+}
+
 /// The API's routes. Kept separate from `main` so tests can call it without opening a network port.
 pub fn app(state: AppState) -> Router {
+    let origins = state.config.cors_origins.clone();
+    let router = routes(state);
+    if origins.is_empty() {
+        router
+    } else {
+        router.layer(cors(&origins))
+    }
+}
+
+fn routes(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/auth/signup", post(routes::auth::signup))
@@ -207,6 +233,70 @@ mod tests {
         assert_eq!(
             (body["status"].as_str(), body["service"].as_str()),
             (Some("ok"), Some("eschess-api"))
+        );
+    }
+
+    fn with_origins(origins: &[&str]) -> AppState {
+        let mut state = offline();
+        state.config = Arc::new(Config {
+            cors_origins: origins.iter().map(|o| o.to_string()).collect(),
+            ..Config::default()
+        });
+        state
+    }
+
+    #[tokio::test]
+    async fn a_listed_web_origin_may_call_the_api_and_others_may_not() {
+        let preflight = |origin: &'static str| {
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/v1/games")
+                .header("origin", origin)
+                .header("access-control-request-method", "POST")
+                .header(
+                    "access-control-request-headers",
+                    "authorization,content-type",
+                )
+                .body(Body::empty())
+                .unwrap()
+        };
+        let allowed = app(with_origins(&["http://localhost:3000"]))
+            .oneshot(preflight("http://localhost:3000"))
+            .await
+            .unwrap();
+        assert_eq!(allowed.status(), StatusCode::OK);
+        assert_eq!(
+            allowed.headers()["access-control-allow-origin"],
+            "http://localhost:3000"
+        );
+        assert!(allowed.headers()["access-control-allow-headers"]
+            .to_str()
+            .unwrap()
+            .contains("authorization"));
+        assert!(
+            allowed
+                .headers()
+                .get("access-control-allow-credentials")
+                .is_none(),
+            "no cookies"
+        );
+
+        let stranger = app(with_origins(&["http://localhost:3000"]))
+            .oneshot(preflight("https://evil.example"))
+            .await
+            .unwrap();
+        assert!(stranger
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none());
+
+        let off = app(offline())
+            .oneshot(preflight("http://localhost:3000"))
+            .await
+            .unwrap();
+        assert!(
+            off.headers().get("access-control-allow-origin").is_none(),
+            "nothing configured, nothing allowed"
         );
     }
 
