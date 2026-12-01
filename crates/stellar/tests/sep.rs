@@ -439,6 +439,8 @@ fn the_toml_is_read_and_a_wrong_one_is_refused() {
 }
 
 type Answer = Box<dyn Fn(&str) -> (u16, String) + Send + Sync>;
+/// A way of spoiling a login challenge, to check it is refused.
+type Spoil = Box<dyn FnOnce(&mut Make)>;
 
 /// Serves answers made by the closure `make(base)` builds, once the server knows its own address; records every request.
 async fn serve(make: impl FnOnce(&str) -> Answer) -> (String, Arc<Mutex<Vec<String>>>) {
@@ -777,7 +779,7 @@ async fn a_domain_login_that_is_not_ours_is_refused_before_any_key_is_used() {
     let player = Player::new(5);
     let mut c = ctx();
     c.client_domain = Some(&domain);
-    let bad: Vec<(&str, Box<dyn FnOnce(&mut Make)>)> = vec![
+    let bad: Vec<(&str, Spoil)> = vec![
         (
             "another domain",
             Box::new(|m: &mut Make| m.extra_value = b"evil.example".to_vec()),
