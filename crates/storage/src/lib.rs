@@ -9,6 +9,7 @@ pub mod ledger;
 pub mod lichess;
 pub mod lichess_games;
 pub mod matchmaking;
+pub mod notifications;
 pub mod ratings;
 pub mod reconcile;
 pub mod stakes;

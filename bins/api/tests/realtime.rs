@@ -1008,3 +1008,48 @@ async fn each_move_records_how_it_arrived_and_the_lag_measured_for_fair_play(poo
         "{refused}"
     );
 }
+
+#[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
+#[ignore = "needs DATABASE_URL: run `make dev` then `make test-integration`"]
+async fn a_new_notice_is_pushed_to_every_device_of_that_player_once_it_commits(pool: PgPool) {
+    let config = Config {
+        ws_pong_timeout_ms: 20_000,
+        ..fast()
+    };
+    let api = Api::with_config(pool, config);
+    let addr = api.serve().await;
+    let (ada, grace) = (api.player("ada").await, api.player("grace").await);
+    let ada_id = id_of(&api.get("/v1/me", &ada).await.1);
+    let (mut phone, mut laptop, mut other) = (
+        Client::hello(addr, &ada).await,
+        Client::hello(addr, &ada).await,
+        Client::hello(addr, &grace).await,
+    );
+
+    // Written but not committed: nobody is told.
+    let mut tx = api.pool.begin().await.unwrap();
+    eschess_storage::notifications::add(
+        &mut tx,
+        ada_id,
+        "deposit_credited",
+        &json!({ "amount": "5" }),
+    )
+    .await
+    .unwrap();
+    assert!(phone.quiet_for(300).await.is_empty());
+    tx.commit().await.unwrap();
+
+    // Committed: both of Ada's devices are told, with the notice itself; Grace's device is not.
+    for device in [&mut phone, &mut laptop] {
+        let m = device.expect("NOTIFICATION").await;
+        assert_eq!(m["notification"]["kind"], "deposit_credited");
+        assert_eq!(m["notification"]["data"]["amount"], "5");
+        assert_eq!(m["notification"]["read"], false);
+    }
+    assert!(other.quiet_for(300).await.is_empty());
+    assert_eq!(
+        api.get("/v1/notifications", &ada).await.1["unread_count"],
+        1,
+        "it is in the list too"
+    );
+}

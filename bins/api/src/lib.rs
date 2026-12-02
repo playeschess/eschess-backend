@@ -94,6 +94,11 @@ fn routes(state: AppState) -> Router {
                 .get(routes::matchmaking::status)
                 .delete(routes::matchmaking::leave),
         )
+        .route("/v1/notifications", get(routes::notifications::list))
+        .route(
+            "/v1/notifications/read",
+            post(routes::notifications::mark_read),
+        )
         .route("/v1/lichess", get(routes::lichess::status))
         .route("/v1/lichess/link/start", post(routes::lichess::start))
         .route("/v1/lichess/link/finish", post(routes::lichess::finish))

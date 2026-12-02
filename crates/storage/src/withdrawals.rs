@@ -572,6 +572,7 @@ pub async fn reject(pool: &PgPool, id: Uuid, approver: Uuid, reason: &str) -> Re
     .execute(&mut *tx)
     .await?;
     post_step(&mut tx, &w, Step::Refund).await?;
+    crate::notifications::add_for_withdrawal(&mut tx, id, "withdrawal_rejected").await?;
     commit(tx).await?;
     get(pool, id).await
 }
@@ -671,6 +672,7 @@ pub async fn attempt_landed(
     resolve(&mut tx, attempt, "success", None, Some(fee_charged_stroops)).await?;
     set_status(&mut tx, w.id, Status::Confirmed, None).await?;
     post_step(&mut tx, &w, Step::Settle).await?;
+    crate::notifications::add_for_withdrawal(&mut tx, w.id, "withdrawal_sent").await?;
     commit(tx).await?;
     get(pool, w.id).await
 }
@@ -736,6 +738,7 @@ pub async fn give_up(pool: &PgPool, id: Uuid, reason: &str) -> Result<Withdrawal
     }
     set_status(&mut tx, id, Status::Failed, Some(reason)).await?;
     post_step(&mut tx, &w, Step::Refund).await?;
+    crate::notifications::add_for_withdrawal(&mut tx, id, "withdrawal_failed").await?;
     commit(tx).await?;
     get(pool, id).await
 }

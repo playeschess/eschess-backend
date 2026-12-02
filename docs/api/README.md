@@ -89,6 +89,7 @@ server -> MOVE_ACCEPTED {client_move_id, game_id, ply, uci, replayed, measured_l
 server -> CLOCK_SYNC    {game_id, event_seq, turn, clock}     every few seconds, to correct a drifting clock
 server -> PING {id, server_time_ms}     client -> PONG {id}   answer within 30 s or the connection is closed
 server -> MATCH_FOUND   {game_id}                             matchmaking paired you (on every connected device)
+server -> NOTIFICATION  {notification}                        a new notice for you (see below); on every connected device
 server -> ERROR         {code, message, game_id?}
 client -> UNSUBSCRIBE   {game_id}
 ```
@@ -102,9 +103,13 @@ client -> UNSUBSCRIBE   {game_id}
 
 ## Not built yet (you will hit these)
 
-- **No notifications.** "Your stake was held", "you won", "your withdrawal was sent" are not pushed. Use the WebSocket for games and poll the wallet lists for the rest.
+- **Notices cover money in and out only so far.** A deposit arriving and a withdrawal being sent, failed or rejected have a notice. "Your stake was held", "you won" and fair-play decisions do not yet: use the game's own updates for those.
 - **The Lichess link's address is always `https://lichess.org/<id>`.**
 - **No shared test server.** Run the API locally, or ask for a hosted testnet one.
+
+## Notices
+
+`GET /v1/notifications` lists them (newest first, `unread_count`, `unread=true`, and `before=<id>` for the next page); `POST /v1/notifications/read` marks some or all read. A notice has a stable `kind` and a `data` object (the table is in `openapi.yaml`). While the app is open, a new one arrives as a `NOTIFICATION` message on the WebSocket: add it to the list and bump the badge. Load the list when the app starts, since a notice sent while no device was connected is only in the list. Show a `kind` you do not know generically: more will be added.
 
 ## How a game ended
 

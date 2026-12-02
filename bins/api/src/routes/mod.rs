@@ -7,6 +7,7 @@ pub mod lichess;
 pub mod matchmaking;
 pub mod me;
 pub mod money;
+pub mod notifications;
 pub mod ratings;
 pub mod wallet;
 pub mod withdrawals;

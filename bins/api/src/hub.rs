@@ -213,6 +213,30 @@ fn push_match_found(hub: &Hub, payload: &str) {
     }
 }
 
+/// Tells a player, on every device they are connected with, about a new notice. The payload is `<player id>:<notice id>`.
+async fn push_notification(hub: &Hub, pool: &PgPool, payload: &str) {
+    let Some((user, id)) = payload.split_once(':') else {
+        return;
+    };
+    let (Ok(user), Ok(id)) = (user.parse::<Uuid>(), id.parse::<Uuid>()) else {
+        return;
+    };
+    let connections = hub.connections_of(user);
+    if connections.is_empty() {
+        return; // not connected here: the notice waits in their list
+    }
+    match eschess_storage::notifications::get(pool, user, id).await {
+        Ok(Some(n)) => {
+            let message = json!({ "type": "NOTIFICATION", "notification": crate::routes::notifications::notification_json(&n) }).to_string();
+            for conn in connections {
+                hub.send(conn, message.clone());
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::error!("could not read notice {id} for a live push: {e}"),
+    }
+}
+
 /// Starts this server's side of the live-update system: listens for game changes announced by any server (including
 /// this one) and pushes the new state to everyone connected here who is watching that game.
 pub fn spawn_listener(hub: Hub, pool: PgPool) -> tokio::task::JoinHandle<()> {
@@ -226,7 +250,10 @@ pub fn spawn_listener(hub: Hub, pool: PgPool) -> tokio::task::JoinHandle<()> {
                     continue;
                 }
             };
-            if let Err(e) = listener.listen_all(["game_events", "user_events"]).await {
+            if let Err(e) = listener
+                .listen_all(["game_events", "user_events", "notification_events"])
+                .await
+            {
                 tracing::warn!("cannot listen for game and player events: {e}; retrying");
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
@@ -247,6 +274,10 @@ pub fn spawn_listener(hub: Hub, pool: PgPool) -> tokio::task::JoinHandle<()> {
                             }
                             // The payload is "<player id>:<game id>": matchmaking found this player a game.
                             "user_events" => push_match_found(&hub, notification.payload()),
+                            // The payload is "<player id>:<notice id>": a new notice for this player.
+                            "notification_events" => {
+                                push_notification(&hub, &pool, notification.payload()).await
+                            }
                             _ => {}
                         }
                     }

@@ -123,6 +123,16 @@ fn attempt(n: i64) -> NewAttempt {
     }
 }
 
+/// The `reason` of each notice of this kind the player has.
+async fn notices(pool: &PgPool, user: Uuid, kind: &str) -> Vec<Option<String>> {
+    sqlx::query_scalar("SELECT data->>'reason' FROM notifications WHERE user_id = $1 AND kind = $2 ORDER BY created_at")
+        .bind(user)
+        .bind(kind)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
 #[ignore = "needs DATABASE_URL: run `make dev` then `make test-integration`"]
 async fn a_request_holds_the_money_at_once(pool: PgPool) {
@@ -252,6 +262,11 @@ async fn only_an_approver_who_is_not_the_player_decides(pool: PgPool) {
     assert_eq!(no.status, Status::Rejected);
     assert_eq!(no.failure_reason.as_deref(), Some("destination flagged"));
     assert_eq!(wallet_of(&pool, u).await, 10_000 - 5_000);
+    assert_eq!(
+        notices(&pool, u, "withdrawal_rejected").await,
+        vec![Some("destination flagged".to_string())],
+        "the player is told, with the reason"
+    );
 }
 
 #[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
@@ -300,9 +315,10 @@ async fn a_new_attempt_waits_until_the_last_one_provably_cannot_land(pool: PgPoo
     );
     assert_eq!(wallet_of(&pool, u).await, 400);
 
-    // A repeated report of the same success does not settle twice.
+    // A repeated report of the same success does not settle twice, nor tell the player twice.
     attempt_landed(&pool, second.id, 100).await.unwrap();
     assert_eq!(custody(&pool).await, custody_before - 600);
+    assert_eq!(notices(&pool, u, "withdrawal_sent").await.len(), 1);
     assert!(matches!(
         give_up(&pool, w.id, "x").await.unwrap_err(),
         WithdrawalError::WrongState(Status::Confirmed)
@@ -333,6 +349,10 @@ async fn a_failed_payment_is_refunded_when_we_give_up(pool: PgPool) {
     assert_eq!(done.status, Status::Failed);
     assert_eq!(wallet_of(&pool, u).await, 1_000);
     assert_eq!(pending(&pool).await, 0);
+    assert_eq!(
+        notices(&pool, u, "withdrawal_failed").await,
+        vec![Some("the destination has no USDC trustline".to_string())]
+    );
     assert!(matches!(
         record_attempt(&pool, w.id, &attempt(3)).await.unwrap_err(),
         WithdrawalError::WrongState(Status::Failed)
