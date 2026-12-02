@@ -118,6 +118,25 @@ async fn a_stake_is_held_when_created_and_joined_and_returned_on_cancel(pool: Pg
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(wallet(&api, ada_id).await, 9 * FIVE);
+
+    // Both were told when their stake was taken, and Ada when the cancelled game's came back.
+    let kinds = |n: &Value| -> Vec<String> {
+        let mut v: Vec<&Value> = n["notifications"].as_array().unwrap().iter().collect();
+        v.reverse(); // oldest first
+        v.iter()
+            .map(|x| x["kind"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        kinds(&api.get("/v1/notifications", &grace).await.1),
+        ["stake_held"]
+    );
+    let (_, ada_notices) = api.get("/v1/notifications", &ada).await;
+    assert_eq!(
+        kinds(&ada_notices),
+        ["stake_held", "stake_held", "stake_returned"]
+    );
+    assert_eq!(ada_notices["notifications"][0]["data"]["amount"], "5");
 }
 
 #[sqlx::test(migrator = "eschess_storage::MIGRATOR")]

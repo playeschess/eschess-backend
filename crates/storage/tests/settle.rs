@@ -123,6 +123,21 @@ async fn settle(pool: &PgPool, game: Uuid) -> Result<Settled, Waiting> {
     stakes::settle(pool, game, SCORER, 0).await.unwrap()
 }
 
+/// What the player has been told, oldest first: the kind and the amount.
+async fn told(pool: &PgPool, u: Uuid) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT kind, data->>'amount' FROM notifications WHERE user_id = $1 ORDER BY id")
+        .bind(u)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+fn said(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|(k, a)| (k.to_string(), a.to_string()))
+        .collect()
+}
+
 #[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
 #[ignore = "needs DATABASE_URL: run `make dev` then `make test-integration`"]
 async fn a_pot_waits_for_fair_play_then_goes_to_the_winner_once(pool: PgPool) {
@@ -161,6 +176,16 @@ async fn a_pot_waits_for_fair_play_then_goes_to_the_winner_once(pool: PgPool) {
     // Once: a repeat changes nothing.
     assert_eq!(settle(&pool, game).await, Err(Waiting::NothingToDo));
     assert_eq!(wallet(&pool, w).await, 1_400);
+
+    // Each player was told when their stake was taken, and how it came out, once. 400 minor units is 0.00004 USDC.
+    assert_eq!(
+        told(&pool, w).await,
+        said(&[("stake_held", "0.00004"), ("stake_won", "0.00008")])
+    );
+    assert_eq!(
+        told(&pool, b).await,
+        said(&[("stake_held", "0.00004"), ("stake_lost", "0.00004")])
+    );
 }
 
 #[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
@@ -178,6 +203,14 @@ async fn draws_and_games_that_were_never_really_played_return_the_stakes(pool: P
         ),
         (1_000, 1_000, 0)
     );
+
+    for p in [w, b] {
+        assert_eq!(
+            told(&pool, p).await,
+            said(&[("stake_held", "0.00004"), ("stake_returned", "0.00004")]),
+            "a draw returns each stake and says so"
+        );
+    }
 
     // A resignation on move one is not a win worth a pot.
     let (game, w, b) = started(&pool).await;
@@ -258,6 +291,15 @@ async fn both_players_confirmed_return_both_stakes_and_a_cheating_loser_pays_the
         Ok(Settled::Confiscated { to: w })
     );
     assert_eq!(wallet(&pool, w).await, 1_400);
+    // The ruling itself is not named: the cheat only sees that they lost, the other that they won.
+    assert_eq!(
+        told(&pool, w).await,
+        said(&[("stake_held", "0.00004"), ("stake_won", "0.00008")])
+    );
+    assert_eq!(
+        told(&pool, b).await,
+        said(&[("stake_held", "0.00004"), ("stake_lost", "0.00004")])
+    );
 }
 
 #[sqlx::test(migrator = "eschess_storage::MIGRATOR")]
@@ -276,6 +318,11 @@ async fn the_fee_comes_out_of_a_decisive_pot_only(pool: PgPool) {
         })
     );
     assert_eq!(wallet(&pool, w).await, 600 + 760);
+    assert_eq!(
+        told(&pool, w).await.last(),
+        Some(&("stake_won".to_string(), "0.000076".to_string())),
+        "the winner is told what they received, after the fee"
+    );
     let fees = system_account(&pool, FEE_KIND, &usdc(), Side::Credit)
         .await
         .unwrap();

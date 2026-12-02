@@ -360,8 +360,14 @@ paths:
         | `withdrawal_sent` | a withdrawal was paid on the network | `withdrawal_id`, `asset`, `amount`, `destination` |
         | `withdrawal_failed` | it could not be sent; the money is back | the same, and `reason` |
         | `withdrawal_rejected` | a person turned it down; the money is back | the same, and `reason` |
+        | `stake_held` | your stake for a game was taken (you created or joined it, or matchmaking paired you) | `game_id`, `asset`, `amount` |
+        | `stake_returned` | a stake came back: the game was cancelled or never started, or it ended as a draw or too short to count | `game_id`, `asset`, `amount` |
+        | `stake_won` | you won the pot | `game_id`, `asset`, `amount` (what you received) |
+        | `stake_lost` | you lost your stake | `game_id`, `asset`, `amount` (your stake) |
 
-        More kinds will be added (stakes and results). Show an unknown kind generically, and do not fail on it.
+        A fair-play ruling is never named in a notice: a player who lost to one sees only `stake_lost`.
+
+        More kinds will be added (fair-play decisions). Show an unknown kind generically, and do not fail on it.
       parameters:
         - { name: unread, in: query, schema: { type: boolean, default: false }, description: Only the ones not read yet }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }

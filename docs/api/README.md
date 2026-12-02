@@ -103,7 +103,7 @@ client -> UNSUBSCRIBE   {game_id}
 
 ## Not built yet (you will hit these)
 
-- **Notices cover money in and out only so far.** A deposit arriving and a withdrawal being sent, failed or rejected have a notice. "Your stake was held", "you won" and fair-play decisions do not yet: use the game's own updates for those.
+- **Fair-play decisions have no notice yet.** A sanction or an appeal result is only visible through `GET /v1/me/sanctions`. Money in and out and stakes (held, returned, won, lost) do have notices.
 - **The Lichess link's address is always `https://lichess.org/<id>`.**
 - **No shared test server.** Run the API locally, or ask for a hosted testnet one.
 
