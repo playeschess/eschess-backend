@@ -1,17 +1,19 @@
-# The testnet server on Render: a database, the API (a web service) and the worker (a background worker). Render builds
-# the Dockerfile in this repository. Read docs/deploy-render.md first. TESTNET ONLY.
+# The testnet server on Render, FREE to start: a database and the API (a web service). Render builds the Dockerfile in this
+# repository. Read docs/deploy-render.md first. TESTNET ONLY.
 #
-# Plans: the worker has no free plan (Render offers free web services and databases only: a free web service sleeps after
-# 15 minutes without traffic, and a free database is deleted after 30 days). The plan names below are Render's; check its
-# pricing page and change them here or in the dashboard.
+# What free means (Render's own limits): the API sleeps after 15 minutes without traffic (the first request after that takes
+# about a minute, and live games drop), and the database is deleted 30 days after it is created. Sign-up, log-in, games,
+# matchmaking, live play and the leaderboard all work. The WORKER is left out because Render has no free plan for background
+# workers: without it there are no deposits, withdrawals, players' own wallets, staked games, settlement or fair-play scoring.
+# Remove the `#` marks on the worker below (and change the plans) when you are ready to pay for it.
 #
-# Region: all three must be in the same region, so they can talk over Render's private network. Pick one near your testers.
+# Region: everything must be in the same region, so it can talk over Render's private network. Pick one near your testers.
 databases:
   - name: eschess-db
     region: frankfurt
     databaseName: eschess
     user: eschess
-    # plan: left at Render's default. Set one here to change it.
+    plan: free
     ipAllowList: []   # only Render services in the region can connect
 
 services:
@@ -19,7 +21,7 @@ services:
     name: eschess-api
     runtime: docker
     region: frankfurt
-    plan: 0.5c-512mb
+    plan: free
     dockerfilePath: ./Dockerfile
     dockerContext: .
     # Applies the database migrations, then starts the API (see deploy/render-start.sh).
@@ -45,18 +47,19 @@ services:
       - key: DEV_PRINT_EMAIL_TOKENS
         value: "true"
 
-  - type: worker
-    name: eschess-worker
-    runtime: docker
-    region: frankfurt
-    plan: 0.5c-512mb
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
-    dockerCommand: /usr/local/bin/render-start worker
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: eschess-db
-          property: connectionString
-      - key: RUST_LOG
-        value: info
+  # The worker (needs a paid plan). Money parts need it: see docs/deploy-render.md, step 2.
+  # - type: worker
+  #   name: eschess-worker
+  #   runtime: docker
+  #   region: frankfurt
+  #   plan: 0.5c-512mb
+  #   dockerfilePath: ./Dockerfile
+  #   dockerContext: .
+  #   dockerCommand: /usr/local/bin/render-start worker
+  #   envVars:
+  #     - key: DATABASE_URL
+  #       fromDatabase:
+  #         name: eschess-db
+  #         property: connectionString
+  #     - key: RUST_LOG
+  #       value: info
