@@ -1,0 +1,6 @@
+# The public face of the testnet server: HTTPS (a certificate is fetched and renewed by itself) in front of the API.
+# WebSocket connections (/v1/ws) pass through with no extra setting. Only the API is reachable from outside.
+{$API_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:8080
+}

@@ -105,7 +105,7 @@ client -> UNSUBSCRIBE   {game_id}
 
 - **Fair-play decisions have no notice yet.** A sanction or an appeal result is only visible through `GET /v1/me/sanctions`. Money in and out and stakes (held, returned, won, lost) do have notices.
 - **The Lichess link's address is always `https://lichess.org/<id>`.**
-- **No shared test server.** Run the API locally, or ask for a hosted testnet one.
+- **A shared test server is set up with `docs/deploy-testnet.md`.** Until one is running, run the API locally (above).
 
 ## Notices
 

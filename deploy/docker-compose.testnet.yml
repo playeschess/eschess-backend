@@ -1,0 +1,107 @@
+# The whole testnet stack on one machine: Postgres, the migrations, the API, the worker and an HTTPS proxy, plus (optionally)
+# the private fair-play worker. TESTNET ONLY: the keys are files on this machine, which the programs refuse on the public
+# network. Read docs/deploy-testnet.md first.
+#
+#   cd deploy
+#   cp testnet.env.example testnet.env     # then fill it in
+#   docker compose -f docker-compose.testnet.yml --env-file testnet.env up -d --build
+#   (add --profile fairplay once FAIRPLAY_IMAGE is set)
+
+x-app: &app
+  image: eschess-backend
+  build:
+    context: ..
+  env_file: testnet.env
+  environment:
+    DATABASE_URL: postgres://eschess:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in testnet.env}@postgres:5432/eschess
+    RUST_LOG: ${RUST_LOG:-info}
+  # The owner of the files in ./secrets: they are readable only by their owner (mode 600) and the programs insist on it.
+  user: "${DEPLOY_UID:-1000}:${DEPLOY_GID:-1000}"
+  volumes:
+    - ./secrets:/run/eschess:ro
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: eschess
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in testnet.env}
+      POSTGRES_DB: eschess
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eschess -d eschess"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    # No ports: only the other services can reach the database.
+
+  migrate:
+    <<: *app
+    command: ["eschess-migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *app
+    command: ["eschess-api"]
+    environment:
+      DATABASE_URL: postgres://eschess:${POSTGRES_PASSWORD}@postgres:5432/eschess
+      RUST_LOG: ${RUST_LOG:-info}
+      BIND: 0.0.0.0:8080
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # The runtime image has no curl; the API answers /health on its own port.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q \"\\\"ok\\\"\" <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  worker:
+    <<: *app
+    command: ["eschess-worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # The private fair-play scorer (the eschess-fairplay repository builds it). Without it nothing scores games, so staked
+  # games wait before settling. Set FAIRPLAY_IMAGE to an image built from that repository and start with --profile fairplay.
+  fairplay:
+    profiles: ["fairplay"]
+    # Compose reads every service, so this has a default; with the profile on and FAIRPLAY_IMAGE unset, pulling it fails clearly.
+    image: ${FAIRPLAY_IMAGE:-eschess-fairplay-image-not-set}
+    env_file: testnet.env
+    environment:
+      DATABASE_URL: postgres://eschess:${POSTGRES_PASSWORD}@postgres:5432/eschess
+      RUST_LOG: ${RUST_LOG:-info}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in testnet.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
