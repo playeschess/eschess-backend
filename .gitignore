@@ -1,3 +1,5 @@
 /target
 .env
 *.log
+/deploy/testnet.env
+/deploy/secrets/

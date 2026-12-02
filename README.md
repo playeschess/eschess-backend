@@ -21,6 +21,11 @@ docs/adr/       architecture decision records (ADR 0001: withdrawals)
 More crates and binaries (ledger, storage, game, realtime, worker ...) are added step by step, following the
 build order in the architecture document.
 
+## Running a shared testnet server
+
+`docs/deploy-testnet.md` is the runbook: a Dockerfile, a compose file (Postgres, migrations, API, worker, HTTPS proxy) and the
+settings and keys it needs. Testnet only.
+
 ## Everyday commands
 
 ```

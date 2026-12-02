@@ -1,0 +1,7 @@
+target
+.git
+.github
+.env
+*.log
+deploy/secrets
+deploy/testnet.env

@@ -33,3 +33,17 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo test --workspace -- --ignored   # the tests that need Postgres
+
+  image:
+    name: Build the deployment image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Only builds, to prove the Dockerfile works. Nothing is pushed anywhere.
+      - run: docker build -t eschess-backend .
+      # The testnet stack's compose file is read and its variables checked.
+      - run: |
+          cd deploy
+          sed 's/^API_DOMAIN=$/API_DOMAIN=api.example/; s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=x/' testnet.env.example > testnet.env
+          docker compose -f docker-compose.testnet.yml --env-file testnet.env config > /dev/null
+          docker compose -f docker-compose.testnet.yml --env-file testnet.env --profile fairplay config > /dev/null

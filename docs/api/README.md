@@ -105,7 +105,7 @@ client -> UNSUBSCRIBE   {game_id}
 
 - **Notices cover money in and out only so far.** A deposit arriving and a withdrawal being sent, failed or rejected have a notice. "Your stake was held", "you won" and fair-play decisions do not yet: use the game's own updates for those.
 - **The Lichess link's address is always `https://lichess.org/<id>`.**
-- **No shared test server.** Run the API locally, or ask for a hosted testnet one.
+- **A shared test server is set up with `docs/deploy-testnet.md`.** Until one is running, run the API locally (above).
 
 ## Notices
 
