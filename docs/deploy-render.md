@@ -1,39 +1,48 @@
 # Running the testnet server on Render
 
-Render runs the API, the worker and the database for you, gives the API an `https://` address, and builds this repository's
+Render runs the API, the database and (paid) the worker for you, gives the API an `https://` address, and builds this repository's
 `Dockerfile`. **Testnet only**: all money is Stellar testnet money, and the secret keys are files, which the programs refuse on
 the public network. (`docs/deploy-testnet.md` is the same thing on a machine you run yourself.)
 
-`render.yaml` in the repository root describes three things: a Postgres database, the API (a web service) and the worker (a
-background worker). It is deployed in two steps, so you can see it work before adding any money settings.
+`render.yaml` in the repository root describes a Postgres database and the API (a web service), plus the worker (a background
+worker) which is commented out until you pay for it. It is deployed in two steps, so you can see it work before adding any money
+settings.
 
-## What it costs (check Render's pricing page)
+## Free to start, and what that leaves out
 
-- The **worker has no free plan**. It does deposits, withdrawals, players' wallets, staked games and settlement, so the money
-  parts do nothing without it. It needs a paid plan.
-- A **free web service sleeps** after 15 minutes without traffic (the first request afterwards takes about a minute), so live
-  games would drop. A **free database is deleted after 30 days.** For anything your developer uses for more than a short trial,
-  use paid plans for all three. `render.yaml` sets small paid plans for the two services and leaves the database at Render's
-  default; change them in the file or in the dashboard.
+`render.yaml` uses Render's **free** plans for the database and the API, so applying it needs no payment card for them (if Render
+still asks for one, tell me what it says). Render's limits on free:
+
+- The **API sleeps** after 15 minutes without traffic. The first request after that takes about a minute, and live games drop.
+- The **database is deleted 30 days after it is created.** Players, games and the ledger go with it.
+- The **worker is left out**, because Render has no free plan for background workers.
+
+What works on free: sign-up, log-in, email confirmation, games, matchmaking, live play over the WebSocket, ratings and the
+leaderboard, `GET /v1/config`, and notices for those. What needs the worker, and so does nothing yet: players' own wallets,
+deposits, withdrawals, staked games and their settlement, fiat, and fair-play scoring. That is enough for a developer to build the
+whole sign-up, lobby and board, and to draw the wallet and stake screens against `docs/api/openapi.yaml`.
+
+To turn the money parts on, pay for the worker (and, for anything lasting, the API and the database): remove the `#` marks on the
+worker block in `render.yaml`, set the plans (check Render's pricing page), and follow step 2.
 
 ## Step 1: the server, with no money parts
 
 1. Sign in to https://dashboard.render.com with an account, and connect GitHub when asked, so Render can read
    `playeschess/eschess-backend`.
 2. **New > Blueprint**, pick the repository and the `main` branch. Render reads `render.yaml` and lists the database and the two services.
-3. It asks for two values:
+3. It asks for two values (and, if Render asks for a card, stop and tell me what it says):
    - `CORS_ALLOWED_ORIGINS`: where the web app is served from, such as `http://localhost:3000` for your developer's machine, or the
      hosted app's address. Exact addresses, comma separated, no wildcard.
    - `APP_BASE_URL`: where the links in emails point. The same address is fine.
 4. **Apply.** The first build compiles all the Rust code, so it takes a while (many minutes); later ones are faster.
 5. When `eschess-api` is live, open `https://<its address>/health` (the address is on its page, ending `.onrender.com`). It says
    `{"status":"ok",...}`. `https://<its address>/v1/config` says which parts are on (none yet).
-6. In the worker's **Logs** you should see `scoring finished games ...` and `STELLAR_HOT_ACCOUNT is not set`. That is right for now.
+6. With the worker on (paid), its **Logs** show `scoring finished games ...` and `STELLAR_HOT_ACCOUNT is not set`. That is right for now.
 
 At this point sign-up, log-in, games and matchmaking work. Your developer can start with `docs/api/README.md` and
 `docs/api/openapi.yaml`, using the API address. Email tokens appear in the API's logs.
 
-## Step 2: the money parts (testnet keys)
+## Step 2: the money parts (testnet keys; needs the worker)
 
 Needs the keys from `docs/deploy-testnet.md` step 2: a platform wallet (`hot.secret`), a funding account (`funder.secret`) and a
 master key (`master.key`, from `openssl rand -hex 32`). All are new and disposable, never keys from your own machine.
