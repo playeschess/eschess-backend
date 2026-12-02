@@ -252,6 +252,29 @@ enum Step {
     Release,
 }
 
+/// Tells a player about their stake, in the transaction that moves it. Only called when that posting was new, so a repeated
+/// call (the ledger refuses a second hold or release) tells them once.
+async fn tell(
+    tx: &mut PgConnection,
+    player: Uuid,
+    kind: &str,
+    game: Uuid,
+    amount: &Amount,
+) -> Result<(), GameError> {
+    crate::notifications::add(
+        tx,
+        player,
+        kind,
+        &serde_json::json!({
+            "game_id": game,
+            "asset": amount.asset().to_string(),
+            "amount": amount.to_decimal_string(),
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn move_stake(
     tx: &mut PgConnection,
     game: Uuid,
@@ -279,7 +302,14 @@ async fn move_stake(
         ],
     )
     .map_err(|e| GameError::Ledger(e.to_string()))?;
-    ledger::post_in(tx, &posting).await.map_err(ledger_err)?;
+    let done = ledger::post_in(tx, &posting).await.map_err(ledger_err)?;
+    if matches!(done, ledger::PostOutcome::Posted(_)) {
+        let kind = match step {
+            Step::Hold => "stake_held",
+            Step::Release => "stake_returned",
+        };
+        tell(tx, player, kind, game, &stake.amount()?).await?;
+    }
     Ok(())
 }
 
@@ -606,11 +636,44 @@ async fn post_pot(
     let game_ref = game.to_string();
     let posting = Posting::new(key, "stake_settle", Some(("game", &game_ref)), entries)
         .map_err(|e| GameError::Ledger(e.to_string()))?;
-    ledger::post_in(tx, &posting).await.map_err(ledger_err)?;
+    let done = ledger::post_in(tx, &posting).await.map_err(ledger_err)?;
     sqlx::query("UPDATE games SET settled_at = now() WHERE id = $1")
         .bind(game)
         .execute(&mut *tx)
         .await?;
+    // Tell both players how it came out, in the same transaction as the money. A fair-play ruling is not named: a player who
+    // lost to one sees only that they lost, and the other that they won.
+    if matches!(done, ledger::PostOutcome::Posted(_)) {
+        let one_stake = stake.amount()?;
+        let paid = |minor: i64| {
+            Amount::new(minor, stake.asset.clone()).map_err(|e| GameError::Ledger(e.to_string()))
+        };
+        match &settled {
+            Settled::Returned => {
+                for player in [row.white, row.black] {
+                    tell(tx, player, "stake_returned", game, &one_stake).await?;
+                }
+            }
+            Settled::Paid { winner, fee_minor } => {
+                tell(tx, *winner, "stake_won", game, &paid(pot - fee_minor)?).await?;
+                let loser = if *winner == row.white {
+                    row.black
+                } else {
+                    row.white
+                };
+                tell(tx, loser, "stake_lost", game, &one_stake).await?;
+            }
+            Settled::Confiscated { to } => {
+                tell(tx, *to, "stake_won", game, &paid(pot)?).await?;
+                let other = if *to == row.white {
+                    row.black
+                } else {
+                    row.white
+                };
+                tell(tx, other, "stake_lost", game, &one_stake).await?;
+            }
+        }
+    }
     Ok(settled)
 }
 
