@@ -19,8 +19,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /usr/local/bin/
+COPY deploy/render-start.sh /usr/local/bin/render-start
 # Not root. The compose file sets the user to whoever owns the secret key files, because those files must be readable
-# only by their owner and the programs refuse a key file that is not.
-USER 10001:10001
+# only by their owner and the programs refuse a key file that is not. Group 1000 is the group Render gives its secret
+# files (/etc/secrets), so this user can read them there; render-start copies them somewhere private.
+USER 10001:1000
 EXPOSE 8080
 CMD ["eschess-api"]
