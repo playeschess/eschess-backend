@@ -1,0 +1,62 @@
+# The testnet server on Render: a database, the API (a web service) and the worker (a background worker). Render builds
+# the Dockerfile in this repository. Read docs/deploy-render.md first. TESTNET ONLY.
+#
+# Plans: the worker has no free plan (Render offers free web services and databases only: a free web service sleeps after
+# 15 minutes without traffic, and a free database is deleted after 30 days). The plan names below are Render's; check its
+# pricing page and change them here or in the dashboard.
+#
+# Region: all three must be in the same region, so they can talk over Render's private network. Pick one near your testers.
+databases:
+  - name: eschess-db
+    region: frankfurt
+    databaseName: eschess
+    user: eschess
+    # plan: left at Render's default. Set one here to change it.
+    ipAllowList: []   # only Render services in the region can connect
+
+services:
+  - type: web
+    name: eschess-api
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Applies the database migrations, then starts the API (see deploy/render-start.sh).
+    dockerCommand: /usr/local/bin/render-start api
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: eschess-db
+          property: connectionString
+      # Render sends public traffic to port 10000.
+      - key: BIND
+        value: 0.0.0.0:10000
+      - key: RUST_LOG
+        value: info
+      # The web app's address(es), so browsers may call the API (comma separated, exact, no wildcard). You are asked for it.
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      # Testnet with no real players: the one-time email tokens are printed in the log, so a tester can confirm an email
+      # without a mail server. Set SMTP_URL and MAIL_FROM instead, and delete this, if you can.
+      - key: DEV_PRINT_EMAIL_TOKENS
+        value: "true"
+
+  - type: worker
+    name: eschess-worker
+    runtime: docker
+    region: frankfurt
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: /usr/local/bin/render-start worker
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: eschess-db
+          property: connectionString
+      - key: RUST_LOG
+        value: info
